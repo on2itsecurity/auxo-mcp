@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"strconv"
 )
 
 // DefaultAPIURL is used when no API endpoint is configured
@@ -15,8 +14,6 @@ type Config struct {
 	APIUrl          string
 	ZTToken         string
 	TicketToken     string // For future use
-	ServerMode      string // STDIO or HTTP
-	ServerPort      int    // Port for HTTP mode
 	EnableZeroTrust bool   // Enable Zero Trust domain tools/prompts/resources
 	EnableTickets   bool   // Enable Tickets domain tools/prompts/resources
 	Debug           bool   // Enable debug logging for API requests/responses
@@ -26,10 +23,8 @@ type Config struct {
 func Load() (*Config, error) {
 	config := &Config{
 		// Set defaults
-		APIUrl:     DefaultAPIURL,
-		ServerMode: "STDIO",
-		ServerPort: 8080,
-		Debug:      false, // Default to disabled
+		APIUrl: DefaultAPIURL,
+		Debug:  false, // Default to disabled
 	}
 
 	// Load from environment variables
@@ -41,14 +36,6 @@ func Load() (*Config, error) {
 	}
 	if envTicketToken := os.Getenv("AUXO_TICKET_TOKEN"); envTicketToken != "" {
 		config.TicketToken = envTicketToken
-	}
-	if envServerMode := os.Getenv("AUXO_SERVER_MODE"); envServerMode != "" {
-		config.ServerMode = envServerMode
-	}
-	if envServerPort := os.Getenv("AUXO_SERVER_PORT"); envServerPort != "" {
-		if port, err := strconv.Atoi(envServerPort); err == nil && port > 0 {
-			config.ServerPort = port
-		}
 	}
 
 	// Auto-detect domain enablement based on token presence
@@ -71,11 +58,6 @@ func Load() (*Config, error) {
 	// Ensure defaults remain if environment overrides cleared them
 	if config.APIUrl == "" {
 		config.APIUrl = DefaultAPIURL
-	}
-
-	// Validate server mode
-	if config.ServerMode != "STDIO" && config.ServerMode != "HTTP" {
-		return nil, fmt.Errorf("server mode must be either STDIO or HTTP, got: %s", config.ServerMode)
 	}
 
 	// Validate that required tokens are provided for explicitly enabled domains

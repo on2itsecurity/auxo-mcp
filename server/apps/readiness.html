@@ -236,7 +236,12 @@ const LOGO_DARKBG  = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAUAAAABqCAYA
 
 /* ================= JSON-RPC over postMessage ================= */
 const rpc = { pending: new Map(), nextId: 1 };
-function post(msg) { window.parent.postMessage(msg, '*'); }
+// The host's origin is not known up front, so the first message (the
+// ui/initialize handshake, which holds no user data) has to use '*'. The
+// origin is pinned from the host's first message and used from then on. Hosts
+// with an opaque or custom-scheme origin cannot be targeted, so those keep '*'.
+let hostOrigin = null;
+function post(msg) { window.parent.postMessage(msg, hostOrigin || '*'); }
 function request(method, params) {
   return new Promise((resolve, reject) => {
     const id = rpc.nextId++;
@@ -247,8 +252,11 @@ function request(method, params) {
 function notify(method, params) { post({ jsonrpc: '2.0', method, params }); }
 
 window.addEventListener('message', (e) => {
+  if (e.source !== window.parent) return; // only the host may talk to the app
+  if (hostOrigin && e.origin !== hostOrigin) return;
   const m = e.data;
   if (!m || m.jsonrpc !== '2.0') return;
+  if (!hostOrigin && /^https?:\/\//.test(e.origin)) hostOrigin = e.origin;
   if (m.id !== undefined && (m.result !== undefined || m.error !== undefined)) {
     const p = rpc.pending.get(m.id);
     if (p) {

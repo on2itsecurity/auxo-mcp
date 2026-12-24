@@ -20,48 +20,23 @@ func NewManager(cfg *config.Config) *Manager {
 }
 
 // CreateClient creates a new AUXO client using the Zero Trust token
-func (m *Manager) CreateClient(ctx context.Context) (*auxo.Client, error) {
-	overrides := OverridesFromContext(ctx)
-	token := m.config.ZTToken
-	if overrides.ZTToken != "" {
-		token = overrides.ZTToken
-	}
-	return m.createClientWithToken(ctx, token, "AUXO_ZT_TOKEN")
+func (m *Manager) CreateClient(_ context.Context) (*auxo.Client, error) {
+	return m.createClientWithToken(m.config.ZTToken, "AUXO_ZT_TOKEN")
 }
 
 // CreateCaseClient creates a new AUXO client using the ticket token
-func (m *Manager) CreateCaseClient(ctx context.Context) (*auxo.Client, error) {
-	overrides := OverridesFromContext(ctx)
-	token := m.config.TicketToken
-	if overrides.TicketToken != "" {
-		token = overrides.TicketToken
-	}
-	return m.createClientWithToken(ctx, token, "AUXO_TICKET_TOKEN")
+func (m *Manager) CreateCaseClient(_ context.Context) (*auxo.Client, error) {
+	return m.createClientWithToken(m.config.TicketToken, "AUXO_TICKET_TOKEN")
 }
 
-// createClientWithToken creates an AUXO client with the given token and applies shared overrides
-func (m *Manager) createClientWithToken(ctx context.Context, token string, tokenName string) (*auxo.Client, error) {
-	overrides := OverridesFromContext(ctx)
-
-	apiURL := m.config.APIUrl
-	if overrides.APIURL != "" {
-		apiURL = overrides.APIURL
-	}
-	if apiURL == "" {
-		apiURL = config.DefaultAPIURL
-	}
-
+// createClientWithToken creates an AUXO client with the given token
+func (m *Manager) createClientWithToken(token string, tokenName string) (*auxo.Client, error) {
 	token = strings.TrimSpace(token)
 	if token == "" {
-		return nil, fmt.Errorf("missing %s: supply the token in the request URL or configure %s before starting the server", tokenName, tokenName)
+		return nil, fmt.Errorf("missing %s: configure it before starting the server", tokenName)
 	}
 
-	debug := m.config.Debug
-	if overrides.Debug != nil {
-		debug = *overrides.Debug
-	}
-
-	client, err := auxo.NewClient(apiURL, token, debug)
+	client, err := auxo.NewClient(m.config.APIUrl, token, m.config.Debug)
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialise AUXO client: %w", err)
 	}
