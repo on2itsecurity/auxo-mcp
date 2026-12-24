@@ -5,9 +5,6 @@ import (
 	"flag"
 	"fmt"
 	"log"
-	"net/http"
-	"net/url"
-	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/on2itsecurity/auxo-mcp/server/apps"
@@ -18,112 +15,6 @@ import (
 	"github.com/on2itsecurity/auxo-mcp/server/tools"
 )
 
-// queryOverrides holds parsed query parameter overrides for HTTP mode
-type queryOverrides struct {
-	ztToken         string
-	ticketToken     string
-	apiURL          string
-	enableZeroTrust *bool
-	enableTickets   *bool
-	debug           *bool
-}
-
-// parseQueryOverrides extracts override values from URL query parameters
-func parseQueryOverrides(query url.Values, cfg *config.Config) queryOverrides {
-	var o queryOverrides
-
-	o.ztToken = strings.TrimSpace(query.Get("zt_token"))
-	if o.ztToken == "" {
-		// Support legacy 'token' parameter for backward compatibility
-		o.ztToken = strings.TrimSpace(query.Get("token"))
-	}
-	o.ticketToken = strings.TrimSpace(query.Get("ticket_token"))
-
-	o.apiURL = strings.TrimSpace(query.Get("api"))
-	if o.apiURL == "" {
-		o.apiURL = strings.TrimSpace(query.Get("url"))
-	}
-
-	if ztParam := query.Get("enable_zero_trust"); ztParam != "" {
-		ztBool := config.ParseBool(ztParam, cfg.EnableZeroTrust)
-		o.enableZeroTrust = &ztBool
-	}
-
-	if ticketParam := query.Get("enable_tickets"); ticketParam != "" {
-		ticketBool := config.ParseBool(ticketParam, cfg.EnableTickets)
-		o.enableTickets = &ticketBool
-	}
-
-	if debugParam := query.Get("debug"); debugParam != "" {
-		debugBool := config.ParseBool(debugParam, cfg.Debug)
-		o.debug = &debugBool
-	}
-
-	return o
-}
-
-// hasOverrides returns true if any override is set
-func (o queryOverrides) hasOverrides() bool {
-	return o.ztToken != "" || o.ticketToken != "" || o.apiURL != "" || o.enableZeroTrust != nil || o.enableTickets != nil || o.debug != nil
-}
-
-// applyTo creates an effective config by applying overrides to the base config
-func (o queryOverrides) applyTo(base *config.Config) *config.Config {
-	effectiveCfg := &config.Config{
-		APIUrl:          base.APIUrl,
-		ZTToken:         base.ZTToken,
-		TicketToken:     base.TicketToken,
-		ServerMode:      base.ServerMode,
-		ServerPort:      base.ServerPort,
-		EnableZeroTrust: base.EnableZeroTrust,
-		EnableTickets:   base.EnableTickets,
-		Debug:           base.Debug,
-	}
-
-	if o.apiURL != "" {
-		effectiveCfg.APIUrl = o.apiURL
-	}
-	if o.ztToken != "" {
-		effectiveCfg.ZTToken = o.ztToken
-	}
-	if o.ticketToken != "" {
-		effectiveCfg.TicketToken = o.ticketToken
-	}
-	if o.enableZeroTrust != nil {
-		effectiveCfg.EnableZeroTrust = *o.enableZeroTrust
-	}
-	if o.enableTickets != nil {
-		effectiveCfg.EnableTickets = *o.enableTickets
-	}
-	if o.debug != nil {
-		effectiveCfg.Debug = *o.debug
-	}
-
-	return effectiveCfg
-}
-
-// autoDetectDomains enables domains when a query provides a token but no explicit enable flag
-func (o queryOverrides) autoDetectDomains(cfg *config.Config) {
-	if o.enableZeroTrust == nil && o.ztToken != "" {
-		cfg.EnableZeroTrust = true
-	}
-	if o.enableTickets == nil && o.ticketToken != "" {
-		cfg.EnableTickets = true
-	}
-}
-
-// toClientOverrides converts to client.Overrides for context propagation
-func (o queryOverrides) toClientOverrides() client.Overrides {
-	return client.Overrides{
-		ZTToken:         o.ztToken,
-		TicketToken:     o.ticketToken,
-		APIURL:          o.apiURL,
-		EnableZeroTrust: o.enableZeroTrust,
-		EnableTickets:   o.enableTickets,
-		Debug:           o.debug,
-	}
-}
-
 // Build-time variables (injected via ldflags)
 var (
 	version   = "dev"     // Version tag
@@ -133,8 +24,6 @@ var (
 
 func main() {
 	// Define command line flags
-	modeFlag := flag.String("mode", "", "Server mode: STDIO or HTTP (overrides env vars)")
-	portFlag := flag.Int("port", 0, "Port for HTTP mode (overrides env vars)")
 	helpFlag := flag.Bool("help", false, "Show help message")
 	versionFlag := flag.Bool("version", false, "Show version information")
 	flag.Parse()
@@ -151,32 +40,15 @@ func main() {
 	if *helpFlag {
 		fmt.Printf("AUXO MCP Server %s\n", version)
 		fmt.Println("Usage: auxo-mcp-server [flags]")
-		fmt.Println("\nConfiguration Priority (highest to lowest):")
-		fmt.Println("  1. Command line flags (-mode, -port)")
-		fmt.Println("  2. Environment variables (AUXO_*)")
 		fmt.Println("\nEnvironment Variables:")
 		fmt.Println("  AUXO_API_URL           - AUXO API endpoint (default: api.on2it.net)")
 		fmt.Println("  AUXO_ZT_TOKEN          - Zero Trust API token")
 		fmt.Println("  AUXO_TICKET_TOKEN      - Ticket API token")
-		fmt.Println("  AUXO_SERVER_MODE       - Server mode: STDIO or HTTP (default: STDIO)")
-		fmt.Println("  AUXO_SERVER_PORT       - Port for HTTP mode (default: 8080)")
 		fmt.Println("  AUXO_ENABLE_ZERO_TRUST - Enable Zero Trust domain (auto-detected from token, override with true/false)")
 		fmt.Println("  AUXO_ENABLE_TICKETS    - Enable Tickets domain (auto-detected from token, override with true/false)")
 		fmt.Println("  AUXO_DEBUG             - Enable debug logging for API calls (true/false, default: false)")
-		fmt.Println("\nHTTP Mode Query Parameters (for clients that can't use environment variables):")
-		fmt.Println("  ?zt_token=...          - Override Zero Trust token (legacy: ?token=...)")
-		fmt.Println("  ?ticket_token=...      - Override Ticket token")
-		fmt.Println("  ?api=...               - Override API endpoint (alias: ?url=...)")
-		fmt.Println("  ?enable_zero_trust=... - Override Zero Trust domain enable flag")
-		fmt.Println("  ?enable_tickets=...    - Override Tickets domain enable flag")
-		fmt.Println("  ?debug=...             - Override debug mode (true/false)")
 		fmt.Println("\nFlags:")
 		flag.PrintDefaults()
-		fmt.Println("\nExamples:")
-		fmt.Println("  auxo-mcp-server                        # Use environment variables")
-		fmt.Println("  auxo-mcp-server -mode STDIO            # Force STDIO mode")
-		fmt.Println("  auxo-mcp-server -mode HTTP             # Force HTTP mode with configured port")
-		fmt.Println("  auxo-mcp-server -mode HTTP -port 9090  # Force HTTP mode on port 9090")
 		fmt.Println("\nMCP Configuration Example (.vscode/mcp.json):")
 		fmt.Println(`  {
     "servers": {
@@ -198,20 +70,6 @@ func main() {
 	cfg, err := config.Load()
 	if err != nil {
 		log.Fatal("Failed to load configuration:", err)
-	}
-
-	// Override configuration with command line flags if provided
-	if *modeFlag != "" {
-		if *modeFlag != "STDIO" && *modeFlag != "HTTP" {
-			log.Fatalf("Invalid mode '%s'. Must be either STDIO or HTTP", *modeFlag)
-		}
-		cfg.ServerMode = *modeFlag
-		log.Printf("Mode overridden via command line: %s", *modeFlag)
-	}
-
-	if *portFlag != 0 {
-		cfg.ServerPort = *portFlag
-		log.Printf("Port overridden via command line: %d", *portFlag)
 	}
 
 	// Helper function to create and configure a server instance based on effective configuration
@@ -381,60 +239,10 @@ func main() {
 		return server
 	}
 
-	// Run the server
-	switch cfg.ServerMode {
-	case "STDIO":
-		log.Println("Starting MCP server in STDIO mode; awaiting client connection on stdin/stdout")
-		// Reduce log verbosity in STDIO mode to minimize client warnings
-		server := createServer(cfg)
-		if err := server.Run(context.Background(), &mcp.StdioTransport{}); err != nil {
-			log.Fatal(err)
-		}
-	case "HTTP":
-		log.Printf("Starting MCP server in HTTP mode on port %d", cfg.ServerPort)
-
-		// Create SSE handler that creates a new server instance per request
-		sseHandler := mcp.NewSSEHandler(func(request *http.Request) *mcp.Server {
-			o := parseQueryOverrides(request.URL.Query(), cfg)
-			effectiveCfg := o.applyTo(cfg)
-			o.autoDetectDomains(effectiveCfg)
-
-			if o.hasOverrides() {
-				log.Printf("Creating server with request overrides (zt_token: %t, ticket_token: %t, api: %t, enable_zero_trust: %v, enable_tickets: %v, debug: %v)",
-					o.ztToken != "", o.ticketToken != "", o.apiURL != "", effectiveCfg.EnableZeroTrust, effectiveCfg.EnableTickets, effectiveCfg.Debug)
-			}
-
-			return createServer(effectiveCfg)
-		}, nil)
-
-		// Setup HTTP server
-		http.HandleFunc("/sse", func(w http.ResponseWriter, r *http.Request) {
-			o := parseQueryOverrides(r.URL.Query(), cfg)
-			effectiveCfg := o.applyTo(cfg)
-			o.autoDetectDomains(effectiveCfg)
-
-			// Validate required tokens for enabled domains
-			if effectiveCfg.EnableZeroTrust && effectiveCfg.ZTToken == "" {
-				http.Error(w, "Zero Trust domain is enabled but missing token. Provide ?zt_token=YOUR_ZT_TOKEN in the request URL, configure AUXO_ZT_TOKEN before starting the server, or disable Zero Trust with ?enable_zero_trust=false", http.StatusUnauthorized)
-				return
-			}
-
-			if effectiveCfg.EnableTickets && effectiveCfg.TicketToken == "" {
-				http.Error(w, "Tickets domain is enabled but missing token. Provide ?ticket_token=YOUR_TICKET_TOKEN in the request URL, configure AUXO_TICKET_TOKEN before starting the server, or disable Tickets with ?enable_tickets=false", http.StatusUnauthorized)
-				return
-			}
-
-			ctx := client.ContextWithOverrides(r.Context(), o.toClientOverrides())
-			sseHandler.ServeHTTP(w, r.WithContext(ctx))
-		})
-
-		// Start HTTP server
-		addr := fmt.Sprintf(":%d", cfg.ServerPort)
-		log.Printf("MCP server listening on %s/sse", addr)
-		if err := http.ListenAndServe(addr, nil); err != nil {
-			log.Fatal(err)
-		}
-	default:
-		log.Fatalf("Unsupported server mode, either use SSE or STDIO: %s", cfg.ServerMode)
+	// Run the server over stdin/stdout, the only supported transport
+	log.Println("Starting MCP server; awaiting client connection on stdin/stdout")
+	server := createServer(cfg)
+	if err := server.Run(context.Background(), &mcp.StdioTransport{}); err != nil {
+		log.Fatal(err)
 	}
 }
